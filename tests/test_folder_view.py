@@ -50,6 +50,8 @@ def test_renewal_uses_oldest_send_not_recent_activity_and_survives_restart(bot):
         bot.cleanup.remember(1, old)
         bot.init_folder_view()
         bot.telegram.sent.clear()
+        await bot.refresh_due_views(now=1000 + 24 * 3600)
+        assert bot.telegram.sent == []
         await bot.refresh_due_views(now=1000 + RENEW_AFTER - 1)
         assert bot.telegram.sent == []
         await bot.refresh_due_views(now=1000 + RENEW_AFTER)
@@ -137,9 +139,9 @@ def test_rate_limit_retries_only_refused_send_and_keeps_unsaved_source(bot, monk
     asyncio.run(run())
 
 
-def test_daily_cleanup_restores_settings_after_restart_and_cleans_all_known_threads(bot):
+def test_scheduled_cleanup_restores_settings_after_restart_and_cleans_all_known_threads(bot):
     async def run():
-        assert RENEW_AFTER == 24 * 3600
+        assert RENEW_AFTER == 47 * 3600
         inbox = bot.store.ensure_user(1)
         old_note = saved(bot, inbox, 'Архивная запись', 1001)
         await bot.show_notes(1, None, inbox)

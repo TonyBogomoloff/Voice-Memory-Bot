@@ -11,7 +11,7 @@ from .providers import ProviderError, silent_delivery
 from .trash import TRASH_DESCRIPTION, folder_icon
 
 log = logging.getLogger(__name__)
-RENEW_AFTER = 24 * 3600
+RENEW_AFTER = 47 * 3600
 
 
 class FolderViewMixin:
@@ -78,7 +78,7 @@ class FolderViewMixin:
                 await asyncio.sleep(delay)
 
     async def clear_folder_view(self, owner, thread, all_threads=False, keep_ids=()):
-        # Daily renewal covers every known message of this owner, never guessed IDs or other chats.
+        # Scheduled renewal covers every known message of this owner, never guessed IDs or other chats.
         if all_threads:
             # Recover legacy receipts too; never enumerate adjacent Telegram IDs.
             legacy = self.store.all("SELECT message_id,thread_id FROM note_messages "
