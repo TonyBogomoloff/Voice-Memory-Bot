@@ -212,6 +212,47 @@ def test_uncertain_bot_cleanup_is_durable_and_never_treated_as_user_deletion(bot
     asyncio.run(run())
 
 
+def test_partial_bot_cleanup_cannot_turn_remaining_missing_parts_into_record_deletion(bot):
+    async def run():
+        folder = bot.store.current_folder(1)
+        work = bot.store.create_folder(1, 'Работа')['id']
+        note = saved(bot, folder, 'Т' * 4000, 1001)
+        await bot.show_notes(1, None, folder)
+        first, second = sorted(receipts(bot, note))
+        missing_messages(bot, {second})
+        clear = bot.clear_folder_view
+
+        async def interrupted(*args, **kwargs):
+            await bot.delete_view_batch(1, [first])
+            raise ProviderError('telegram_transport_unknown')
+
+        bot.clear_folder_view = interrupted
+        with pytest.raises(ProviderError):
+            await bot.show_notes(1, None, work)
+        assert bot.store.note(1, note['id'])
+        assert bot.store.one('SELECT displayed_folder_id FROM folder_views WHERE owner=1')['displayed_folder_id'] == ''
+        bot.clear_folder_view = clear
+        bot.telegram.sent.clear()
+        await bot.show_notes(1, None, folder)
+        assert bot.store.note(1, note['id'])
+        assert not any(m == 'editMessageReplyMarkup' for m, _ in bot.telegram.sent)
+    asyncio.run(run())
+
+
+def test_partly_attempted_cleanup_excludes_whole_record(bot):
+    async def run():
+        folder = bot.store.current_folder(1)
+        work = bot.store.create_folder(1, 'Работа')['id']
+        note = saved(bot, folder, 'Т' * 4000, 1001)
+        await bot.show_notes(1, None, folder)
+        first, second = sorted(receipts(bot, note))
+        bot.cleanup.begin_delete(1, [first])
+        missing_messages(bot, {first, second})
+        await bot.show_notes(1, None, work)
+        assert bot.store.note(1, note['id'])
+    asyncio.run(run())
+
+
 def test_new_source_and_note_moved_during_probe(bot):
     async def run():
         folder = bot.store.current_folder(1)

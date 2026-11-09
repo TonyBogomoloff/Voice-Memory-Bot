@@ -12,11 +12,11 @@ CONTENT_KINDS = {"source", "view", "transcript", "result", "photo_repost", "ai_r
 
 async def reconcile_messages(bot, owner, folder_id):
     rows = bot.store.all(
-        "SELECT m.message_id,m.note_id,m.kind,t.probe_markup FROM note_messages m "
+        "SELECT m.message_id,m.note_id,m.kind,t.probe_markup,t.cleanup_started,t.view_blocked FROM note_messages m "
         "JOIN telegram_messages t ON t.owner=m.owner AND t.message_id=m.message_id "
         "JOIN notes n ON n.owner=m.owner AND n.id=m.note_id "
-        "WHERE m.owner=? AND n.folder_id=? AND n.deleted=0 AND m.deleted=0 "
-        "AND t.cleanup_started=0 AND t.view_blocked=0 ORDER BY m.message_id", (owner, folder_id))
+        "WHERE m.owner=? AND n.folder_id=? AND n.deleted=0 AND m.deleted=0 ORDER BY m.message_id",
+        (owner, folder_id))
     groups = defaultdict(list)
     for row in rows:
         if row["kind"] in CONTENT_KINDS:
@@ -25,8 +25,8 @@ async def reconcile_messages(bot, owner, folder_id):
     slots = asyncio.Semaphore(4)
 
     async def check(row):
-        if row["probe_markup"] is None:
-            return  # Legacy receipts have no exact keyboard; never guess it.
+        if row["probe_markup"] is None or row['cleanup_started'] or row['view_blocked']:
+            return  # An unknown/partially cleaned record must remain in the archive.
         async with slots:
             results[row["message_id"]] = await bot.telegram.message_exists(
                 owner, row["message_id"], json.loads(row["probe_markup"]))
@@ -64,6 +64,7 @@ async def reconcile_messages(bot, owner, folder_id):
     with bot.store.transaction():
         bot.store.db.execute("UPDATE folder_views SET sync_folder_id=NULL WHERE owner=? AND sync_folder_id=?",
                              (owner, folder_id))
+    unknown = sum(len(group) for group in groups.values()) - sum(v is not None for v in results.values())
     log.info("folder presence checked owner=%s checked=%s unknown=%s deleted_notes=%s",
-             owner, len(results), sum(v is None for v in results.values()), len(deleted))
+             owner, len(results), unknown, len(deleted))
     return True

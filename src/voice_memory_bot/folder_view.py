@@ -47,7 +47,9 @@ class FolderViewMixin:
                          progress_text="Загружаю папку…"):
         self.store.folder(owner, identity)
         previous = self.store.one("SELECT * FROM folder_views WHERE owner=?", (owner,))
-        displayed = (previous or {}).get("displayed_folder_id") or self.store.current_folder(owner)
+        displayed = (previous or {}).get("displayed_folder_id")
+        if displayed is None:
+            displayed = self.store.current_folder(owner)
         displayed_page = (previous or {}).get("displayed_page", 0)
         switching = displayed and (displayed != identity or displayed_page != max(0, page or 0))
         self.leave_folder_options(owner)
@@ -193,18 +195,20 @@ class FolderViewMixin:
             header = await self.refresh_folder_keyboard(owner, thread, notice=notice,
                 transient=not notice, title="☰ Меню" if nav else title)
             cleanup_started = time.monotonic()
+            # Disarm this view before the first delete. If cleanup/rendering stops
+            # midway, its remaining parts cannot prove a user removed a whole note.
+            with self.store.transaction():
+                self.store.db.execute("UPDATE folder_views SET displayed_folder_id='' WHERE owner=?", (owner,))
             leftovers = await self.clear_folder_view(owner, thread, all_threads=True,
                 keep_ids=(view['command_message_id'], navigation_id, loading_id, (header or {}).get('message_id')))
-            with self.store.transaction():
-                self.store.db.execute("UPDATE folder_views SET displayed_folder_id=?,displayed_page=? WHERE owner=?",
-                                      (identity, page, owner))
             delivery_started = time.monotonic()
             if restore_screen and view['screen'] and not bottom:
                 screen = json.loads(view['screen'])
                 # Upgrade old saved inline menus through the same bottom navigation path.
                 await self.show(owner, screen['text'], thread, screen['keys'])
                 with self.store.transaction():
-                    self.store.db.execute('UPDATE folder_views SET dirty=0 WHERE owner=?', (owner,))
+                    self.store.db.execute('UPDATE folder_views SET dirty=0,displayed_folder_id=?,displayed_page=? '
+                                          'WHERE owner=?', (identity, page, owner))
                 complete = True
                 return
             # Open every folder with its latest full batch; later pages hold older records.
@@ -248,7 +252,8 @@ class FolderViewMixin:
                     'Часть старых сообщений Telegram уже не разрешает удалить. '
                     'Их можно убрать вручную. Все записи сохранены в архиве.', thread)
             with self.store.transaction():
-                self.store.db.execute('UPDATE folder_views SET dirty=0 WHERE owner=?', (owner,))
+                self.store.db.execute('UPDATE folder_views SET dirty=0,displayed_folder_id=?,displayed_page=? '
+                                      'WHERE owner=?', (identity, page, owner))
             complete = True
         finally:
             try:
