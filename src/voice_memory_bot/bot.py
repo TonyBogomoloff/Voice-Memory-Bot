@@ -272,6 +272,7 @@ class Bot(TrashMixin, ObsidianMenuMixin, ReplyMoveMixin, BottomMenuMixin, Folder
             return
         thread = message.get("message_thread_id")
         self.cleanup.remember(owner, message.get("message_id"), thread, message.get("date"))
+        self.cleanup.remember_state(owner, message)
         move_callback = callback and callback.get("data", "").startswith(("place:", "move:", "newfor:"))
         if callback and not move_callback:
             await self.telegram.call("answerCallbackQuery", callback_query_id=callback["id"])

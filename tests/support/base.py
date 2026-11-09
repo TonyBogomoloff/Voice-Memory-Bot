@@ -3,7 +3,7 @@ import wave
 
 from voice_memory_bot.bot import Bot
 from voice_memory_bot.config import Config
-from voice_memory_bot.providers import ProviderError
+from voice_memory_bot.providers import ProviderError, Telegram
 
 
 def add(store, owner=1, message=10, **kwargs):
@@ -18,6 +18,8 @@ def route_result(folder, **overrides):
 
 
 class FakeTelegram:
+    message_exists = Telegram.message_exists
+
     def __init__(self):
         self.sent = []
         self.fail_delivery = False
@@ -25,9 +27,12 @@ class FakeTelegram:
 
     async def call(self, method, **kwargs):
         self.sent.append((method, kwargs))
+        if method in {"deleteMessage", "deleteMessages"} and getattr(self, "on_delete", None):
+            self.on_delete(kwargs.get("chat_id"), kwargs.get("message_ids", [kwargs.get("message_id")]))
         if method == "createForumTopic":
             return {"message_thread_id": 123}
         if method.startswith("editMessage"):
+            self.remember_state(kwargs, kwargs["message_id"])
             return {"message_id": kwargs["message_id"]}
         if self.fail_delivery and method.startswith("send"):
             raise ProviderError("telegram_transport_unknown")
@@ -36,7 +41,18 @@ class FakeTelegram:
         if getattr(self, "on_message", None) and method.startswith("send"):
             self.on_message(kwargs["chat_id"], result["message_id"],
                             kwargs.get("message_thread_id", kwargs.get("thread")))
+            self.remember_state(kwargs, result["message_id"])
         return result
+
+    async def _request(self, method, payload):
+        return await self.call(method, **payload)
+
+    def remember_state(self, payload, message_id):
+        if getattr(self, "on_message_state", None):
+            markup = payload.get("reply_markup", payload.get("keyboard"))
+            if not markup or "inline_keyboard" not in markup:
+                markup = {"inline_keyboard": []}
+            self.on_message_state(payload.get("chat_id"), {"message_id": message_id, "reply_markup": markup})
 
     async def text(self, owner, text, thread=None, keyboard=None, reply_to=None):
         return await self.call("sendMessage", chat_id=owner, text=text, thread=thread, keyboard=keyboard,

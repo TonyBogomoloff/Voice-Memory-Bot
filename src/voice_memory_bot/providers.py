@@ -63,6 +63,8 @@ class TelegramError(ProviderError):
 class Telegram:
     def __init__(self, token: str, client=None, *, api_base="https://api.telegram.org", file_root=None, video_cache=None):
         self.on_message = None
+        self.on_message_state = None
+        self.on_delete = None
         self.on_keyboard = None
         self.video_cache = VideoFileCache(video_cache, token.split(":", 1)[0]) if video_cache else None
         self._base = f"{api_base.rstrip('/')}/bot{token}/"
@@ -77,6 +79,8 @@ class Telegram:
 
     async def call(self, method, **payload):
         original = {k: v for k, v in payload.items() if v is not None}
+        if self.on_delete and method in {"deleteMessage", "deleteMessages"}:
+            self.on_delete(original.get("chat_id"), original.get("message_ids", [original.get("message_id")]))
         payload, aliases = themed_payload(method, original)
         if aliases and self.on_keyboard:
             self.on_keyboard(payload.get("chat_id"), aliases)
@@ -89,6 +93,24 @@ class Telegram:
             result = await self._request(method, original)
         self.remember_result(result, payload.get("chat_id"), payload.get("message_thread_id"))
         return result
+
+    async def message_exists(self, owner, message_id, reply_markup):
+        """Best-effort presence check: preserve the exact keyboard, never forward content."""
+        try:
+            async with asyncio.timeout(5):
+                # Bypass keyboard theming and receipt callbacks: this is a no-op probe.
+                result = await self._request("editMessageReplyMarkup", {
+                    "chat_id": owner, "message_id": message_id, "reply_markup": reply_markup})
+            return True if isinstance(result, dict) and result.get("message_id") == message_id else None
+        except ProviderError as exc:
+            if str(exc) == "telegram_400":
+                if getattr(exc, "reason", None) == "edit_target_missing":
+                    return False
+                if getattr(exc, "reason", None) == "not_modified":
+                    return True
+            return None
+        except TimeoutError:
+            return None
 
     async def _post(self, method, **kwargs):
         # Enforce silence at the HTTP boundary for uploads, cached sends and retries.
@@ -114,6 +136,8 @@ class Telegram:
     def remember_result(self, result, owner, thread=None):
         if self.on_message and isinstance(result, dict) and result.get("message_id"):
             self.on_message(owner, result["message_id"], result.get("message_thread_id", thread))
+        if self.on_message_state and isinstance(result, dict) and result.get("chat", {}).get("id") == owner:
+            self.on_message_state(owner, result)
 
     async def text(self, owner, text, thread=None, keyboard=None, reply_to=None):
         return await self.call("sendMessage", chat_id=owner, text=text[:4000],

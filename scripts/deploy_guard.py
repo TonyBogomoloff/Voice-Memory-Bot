@@ -62,7 +62,7 @@ def atomic(path, data):
 
 
 def restore_additive_schema_marker(database, backup):
-    """Allow rollback of the known additive v4-v7 connector and trash migrations.
+    """Allow rollback of the known additive v4-v8 migrations.
 
     Preserve all rows, including writes since startup. Never restore the backup DB.
     Refuse to downgrade when any pre-existing schema object has changed.
@@ -71,7 +71,7 @@ def restore_additive_schema_marker(database, backup):
             sqlite3.connect(database)) as current:
         previous = old.execute('PRAGMA user_version').fetchone()[0]
         version = current.execute('PRAGMA user_version').fetchone()[0]
-        if not 3 <= previous < version <= 7:
+        if not 3 <= previous < version <= 8:
             return
         query = "SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY name"
         before = old.execute(query).fetchall()
@@ -82,6 +82,19 @@ def restore_additive_schema_marker(database, backup):
             after = [row for row in after if row[2] != "trash_cleanup"]
         if previous < 7 <= version:
             after = [row for row in after if row[2] != 'obsidian_settings']
+        if previous < 8 <= version:
+            additions = {
+                'telegram_messages': [', probe_markup TEXT', ', cleanup_started INTEGER NOT NULL DEFAULT 0'],
+                'folder_views': [', displayed_folder_id TEXT', ', displayed_page INTEGER NOT NULL DEFAULT 0',
+                                 ', sync_folder_id TEXT'],
+            }
+            normalized = []
+            for kind, name, table, sql in after:
+                if kind == 'table':
+                    for declaration in additions.get(name, ()):
+                        sql = sql.replace(declaration, '', 1)
+                normalized.append((kind, name, table, sql))
+            after = normalized
         if previous < 5 <= version:
             after = [row for row in after if row[1] != 'one_trash_per_owner']
             declaration = ', is_trash INTEGER NOT NULL DEFAULT 0 CHECK(is_trash IN (0, 1))'

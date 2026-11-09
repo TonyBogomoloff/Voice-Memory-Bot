@@ -318,7 +318,22 @@ def obsidian_preferences(store):
     )""")
 
 
-MIGRATIONS = (baseline, folder_page_settings, ai_instruction_prompts, obsidian_devices, trash_folders, trash_cleanup, obsidian_preferences)
+def message_presence(store):
+    for table, columns in {
+        "telegram_messages": {"probe_markup": "TEXT", "cleanup_started": "INTEGER NOT NULL DEFAULT 0"},
+        "folder_views": {"displayed_folder_id": "TEXT", "displayed_page": "INTEGER NOT NULL DEFAULT 0",
+                         "sync_folder_id": "TEXT"},
+    }.items():
+        existing = {r["name"] for r in store.all(f"PRAGMA table_info({table})")}
+        for name, declaration in columns.items():
+            if name not in existing:
+                store.db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {declaration}")
+    store.db.execute("UPDATE folder_views SET displayed_folder_id=folder_id,displayed_page=page "
+                     "WHERE dirty=0 AND displayed_folder_id IS NULL")
+
+
+MIGRATIONS = (baseline, folder_page_settings, ai_instruction_prompts, obsidian_devices, trash_folders,
+              trash_cleanup, obsidian_preferences, message_presence)
 SCHEMA_VERSION = len(MIGRATIONS)
 
 

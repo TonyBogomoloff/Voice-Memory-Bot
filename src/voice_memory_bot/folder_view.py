@@ -7,6 +7,7 @@ import time
 from collections import defaultdict
 
 from .delivery import DeletionOutcome, deletion_error
+from .message_presence import reconcile_messages
 from .providers import ProviderError, silent_delivery
 from .trash import TRASH_DESCRIPTION, folder_icon
 
@@ -45,6 +46,10 @@ class FolderViewMixin:
     async def show_notes(self, owner, thread, identity, page=None, edit_id=None, notice=None, command_message_id=None,
                          progress_text="Загружаю папку…"):
         self.store.folder(owner, identity)
+        previous = self.store.one("SELECT * FROM folder_views WHERE owner=?", (owner,))
+        displayed = (previous or {}).get("displayed_folder_id") or self.store.current_folder(owner)
+        displayed_page = (previous or {}).get("displayed_page", 0)
+        switching = displayed and (displayed != identity or displayed_page != max(0, page or 0))
         self.leave_folder_options(owner)
         self.store.set_action(owner, None)
         self.store.select(owner, identity)
@@ -59,6 +64,9 @@ class FolderViewMixin:
         with self.store.transaction():
             self.store.db.execute("UPDATE folder_views SET command_message_id=? WHERE owner=?",
                                   (command_message_id, owner))
+            if switching:
+                self.store.db.execute("UPDATE folder_views SET sync_folder_id=coalesce(sync_folder_id,?) WHERE owner=?",
+                                      (displayed, owner))
         if self.view_busy(owner):
             self.view_refresh_event.set()
             return await self.refresh_folder_keyboard(owner, thread, force=True,
@@ -140,6 +148,9 @@ class FolderViewMixin:
         view = self.store.one('SELECT * FROM folder_views WHERE owner=?', (owner,))
         if not view:
             return
+        if view['sync_folder_id'] and not await reconcile_messages(self, owner, view['sync_folder_id']):
+            self.view_refresh_event.set()
+            return
         # Folder deletion or another selection may have changed the active folder.
         identity = self.store.current_folder(owner)
         if identity is None:
@@ -184,6 +195,9 @@ class FolderViewMixin:
             cleanup_started = time.monotonic()
             leftovers = await self.clear_folder_view(owner, thread, all_threads=True,
                 keep_ids=(view['command_message_id'], navigation_id, loading_id, (header or {}).get('message_id')))
+            with self.store.transaction():
+                self.store.db.execute("UPDATE folder_views SET displayed_folder_id=?,displayed_page=? WHERE owner=?",
+                                      (identity, page, owner))
             delivery_started = time.monotonic()
             if restore_screen and view['screen'] and not bottom:
                 screen = json.loads(view['screen'])
