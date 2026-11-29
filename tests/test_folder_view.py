@@ -1,12 +1,14 @@
 import asyncio
 
 import pytest
+from support.base import make_bot
 from support.commands import bot as bot
 from support.commands import receive
 from support.folders import deleted_ids, saved
 
 from voice_memory_bot.folder_view import RENEW_AFTER
 from voice_memory_bot.providers import ProviderError, TelegramError
+from voice_memory_bot.store import Store
 
 
 def test_switch_renders_only_selected_folder_and_preserves_archive(bot, tmp_path):
@@ -37,7 +39,7 @@ def test_switch_renders_only_selected_folder_and_preserves_archive(bot, tmp_path
     asyncio.run(run())
 
 
-def test_renewal_uses_oldest_send_not_recent_activity_and_survives_restart(bot):
+def test_cleanup_uses_oldest_send_excludes_menu_and_survives_restart(bot):
     async def run():
         inbox = bot.store.ensure_user(1)
         saved(bot, inbox, 'Запись для обновления', 1001)
@@ -46,7 +48,8 @@ def test_renewal_uses_oldest_send_not_recent_activity_and_survives_restart(bot):
             bot.store.db.execute('UPDATE telegram_messages SET sent_at=1000')
         bot.cleanup.remember(1, 9001, sent_at=1000 + RENEW_AFTER - 10)
         # Editing/receiving the same ID must not extend the original deletion deadline.
-        old = bot.store.one('SELECT message_id FROM telegram_messages WHERE sent_at=1000')['message_id']
+        old = bot.store.one("SELECT message_id FROM note_messages WHERE kind='view' AND deleted=0")['message_id']
+        menu_id = bot.view_menu_message_id(1)
         bot.cleanup.remember(1, old)
         bot.init_folder_view()
         bot.telegram.sent.clear()
@@ -55,11 +58,15 @@ def test_renewal_uses_oldest_send_not_recent_activity_and_survives_restart(bot):
         await bot.refresh_due_views(now=1000 + RENEW_AFTER - 1)
         assert bot.telegram.sent == []
         await bot.refresh_due_views(now=1000 + RENEW_AFTER)
-        assert old in deleted_ids(bot)
+        assert {old, 9001} <= deleted_ids(bot) and menu_id not in deleted_ids(bot)
+        assert all(m in {'deleteMessage', 'deleteMessages'} for m, _ in bot.telegram.sent)
         assert bot.store.one('SELECT dirty FROM folder_views WHERE owner=1')['dirty'] == 0
         bot.telegram.sent.clear()
+        # Keeping the old menu must not expire fresh content on the next worker tick.
+        bot.cleanup.remember(1, 9002, sent_at=1000 + RENEW_AFTER)
         await bot.refresh_due_views(now=1000 + RENEW_AFTER + 1)
         assert bot.telegram.sent == []
+        assert bot.store.one('SELECT 1 FROM telegram_messages WHERE message_id=9002')
     asyncio.run(run())
 
 
@@ -139,16 +146,28 @@ def test_rate_limit_retries_only_refused_send_and_keeps_unsaved_source(bot, monk
     asyncio.run(run())
 
 
-def test_scheduled_cleanup_restores_settings_after_restart_and_cleans_all_known_threads(bot):
+@pytest.mark.parametrize("blocked", [False, True])
+def test_scheduled_cleanup_keeps_settings_menu_and_cleans_all_known_threads(bot, blocked):
     async def run():
         assert RENEW_AFTER == 47 * 3600
         inbox = bot.store.ensure_user(1)
         old_note = saved(bot, inbox, 'Архивная запись', 1001)
         await bot.show_notes(1, None, inbox)
         await receive(bot, '/settings', 2001)
+        menu_id = bot.view_menu_message_id(1)
         bot.cleanup.remember(1, 3001, 99, sent_at=1000)
         bot.cleanup.remember(2, 3002, 99, sent_at=1000)
         bot.messages.record(old_note, 3003, 98, 'source')
+        if blocked:
+            bot.cleanup.remember(1, 3004, sent_at=1000)
+            call = bot.telegram.call
+
+            async def fail(method, **payload):
+                if method in {'deleteMessage', 'deleteMessages'} and 3004 in payload.get('message_ids', [payload.get('message_id')]):
+                    raise TelegramError(400, method, "message can't be deleted")
+                return await call(method, **payload)
+
+            bot.telegram.call = fail
         before = bot.store.all('SELECT * FROM notes')
         bot.init_folder_view()
         bot.telegram.sent.clear()
@@ -158,8 +177,12 @@ def test_scheduled_cleanup_restores_settings_after_restart_and_cleans_all_known_
         deleted = deleted_ids(bot)
         assert {3001, 3003} <= deleted and 3002 not in deleted
         assert bot.bottom_state(1)['screen'] == 'settings:all'
-        assert any((p.get('keyboard') or {}).get('keyboard') for m, p in bot.telegram.sent if m == 'sendMessage')
-        assert any(p.get('text') == 'Архивная запись' for _, p in bot.telegram.sent)
+        assert menu_id not in deleted
+        assert bot.view_menu_message_id(1) == menu_id
+        assert bot.store.one('SELECT 1 FROM telegram_messages WHERE owner=1 AND message_id=?', (menu_id,))
+        assert all(m in {'deleteMessage', 'deleteMessages'} for m, _ in bot.telegram.sent)
+        if blocked:
+            assert bot.store.one('SELECT view_blocked FROM telegram_messages WHERE message_id=3004')['view_blocked'] == 1
         assert bot.store.all('SELECT * FROM notes') == before
         assert bot.store.current_folder(1) == inbox
         assert not any(m == 'deleteForumTopic' for m, _ in bot.telegram.sent)
@@ -170,22 +193,28 @@ def test_settings_without_prior_folder_visit_and_return_to_folder(bot):
     async def run():
         await receive(bot, '/settings', 1001)
         assert bot.store.one('SELECT screen FROM folder_views WHERE owner=1')['screen']
+        menu_id = bot.view_menu_message_id(1)
+        bot.telegram.sent.clear()
         with bot.store.db:
             bot.store.db.execute('UPDATE telegram_messages SET sent_at=1')
         await bot.refresh_due_views()
         assert bot.bottom_state(1)['screen'] == 'settings:all'
-        assert any((p.get('keyboard') or {}).get('keyboard') for m, p in bot.telegram.sent if m == 'sendMessage')
+        assert bot.view_menu_message_id(1) == menu_id
+        assert all(m in {'deleteMessage', 'deleteMessages'} for m, _ in bot.telegram.sent)
+        assert menu_id not in deleted_ids(bot)
         inbox = bot.store.current_folder(1)
         await bot.show_notes(1, None, inbox)
         assert bot.store.one('SELECT screen FROM folder_views WHERE owner=1')['screen'] is None
+        menu_id = bot.view_menu_message_id(1)
         bot.telegram.sent.clear()
         with bot.store.db:
             bot.store.db.execute('UPDATE telegram_messages SET sent_at=1')
         await bot.refresh_due_views()
         # Even an empty folder retains the one message carrying its reply keyboard.
         assert bot.bottom_state(1)['screen'] == 'root'
-        sent = [p for m, p in bot.telegram.sent if m == 'sendMessage' and p['text'] != 'Загружаю папку…']
-        assert len(sent) == 1 and sent[0]['keyboard']['keyboard']
+        assert bot.view_menu_message_id(1) == menu_id
+        assert menu_id not in deleted_ids(bot)
+        assert all(m in {'deleteMessage', 'deleteMessages'} for m, _ in bot.telegram.sent)
         await bot.settings_menu(1, None)
     asyncio.run(run())
 
@@ -335,4 +364,106 @@ def test_cleanup_does_not_resurrect_ai_receipts_or_retry_blocked_ids(bot, missin
         assert bot.ai_state.note_context(1, conversation) == before
         assert bot.ai_state.conversation(1, conversation)
         assert bot.store.note(1, note['id'])['deleted'] == 0
+    asyncio.run(run())
+
+
+def test_selected_folder_restores_latest_page_after_cleanup_and_restart(bot, tmp_path):
+    async def run():
+        folder = bot.store.current_folder(1)
+        bot.store.set_folder_page_size(1, 10)
+        for i in range(12):
+            saved(bot, folder, f'Запись {i}', 1000 + i)
+        await bot.show_notes(1, None, folder)
+        before = bot.store.all('SELECT * FROM notes ORDER BY id')
+        menu_id = bot.view_menu_message_id(1)
+        with bot.store.transaction():
+            bot.store.db.execute('UPDATE telegram_messages SET sent_at=1000')
+        bot.telegram.sent.clear()
+        await bot.refresh_due_views(now=1000 + RENEW_AFTER)
+        assert all(m in {'deleteMessage', 'deleteMessages'} for m, _ in bot.telegram.sent)
+        assert bot.store.all('SELECT message_id FROM telegram_messages WHERE owner=1') == [{'message_id': menu_id}]
+        store = Store(tmp_path / 'archive.sqlite3', bot.store.limits)
+        resumed = make_bot(tmp_path, store)
+        resumed.telegram.message_sequence = 10000
+        try:
+            await resumed.refresh_due_views(now=1000 + 2 * RENEW_AFTER)
+            assert resumed.telegram.sent == []
+            await receive(resumed, '✅ Заметки', 8001)
+            texts = [p['text'] for m, p in resumed.telegram.sent if m == 'sendMessage']
+            assert [t for t in texts if t.startswith('Запись ')] == [f'Запись {i}' for i in range(2, 12)]
+            assert not any(m == 'editMessageReplyMarkup' for m, _ in resumed.telegram.sent)
+            resumed.telegram.sent.clear()
+            await receive(resumed, '✅ Заметки', 8002)
+            assert not any(m.startswith('send') for m, _ in resumed.telegram.sent)
+            await resumed.callback(1, None, None, f'folder:{folder}:1')
+            texts = [p['text'] for m, p in resumed.telegram.sent if m == 'sendMessage']
+            assert [t for t in texts if t.startswith('Запись ')] == ['Запись 0', 'Запись 1']
+            assert store.all('SELECT * FROM notes ORDER BY id') == before
+        finally:
+            store.close()
+    asyncio.run(run())
+
+
+def test_interrupted_scheduled_cleanup_retries_only_deletion_after_restart(bot, tmp_path):
+    async def run():
+        folder = bot.store.current_folder(1)
+        note = saved(bot, folder, 'Сохранить в архиве', 1001)
+        await bot.show_notes(1, None, folder)
+        with bot.store.transaction():
+            bot.store.db.execute('UPDATE telegram_messages SET sent_at=1000')
+        # The first batch removes the only expired content; the retry still has
+        # to clear the remaining, younger messages without sending a new page.
+        for mid in range(9000, 9100):
+            bot.cleanup.remember(1, mid, sent_at=1000 + RENEW_AFTER - 10)
+        menu_id = bot.view_menu_message_id(1)
+        call = bot.telegram.call
+        batches = 0
+
+        async def interrupt(method, **payload):
+            nonlocal batches
+            if method in {'deleteMessage', 'deleteMessages'}:
+                batches += 1
+                if batches == 2:
+                    raise ProviderError('telegram_transport_unknown')
+            return await call(method, **payload)
+
+        bot.telegram.call = interrupt
+        bot.telegram.sent.clear()
+        await bot.refresh_due_views(now=1000 + RENEW_AFTER)
+        assert batches == 2
+        assert len(deleted_ids(bot)) == 100
+        store = Store(tmp_path / 'archive.sqlite3', bot.store.limits)
+        resumed = make_bot(tmp_path, store)
+        try:
+            await resumed.refresh_due_views(now=1000 + RENEW_AFTER + 1)
+            assert deleted_ids(resumed) == {9099}
+            assert all(m in {'deleteMessage', 'deleteMessages'} for m, _ in resumed.telegram.sent)
+            assert store.all('SELECT message_id FROM telegram_messages WHERE owner=1') == [{'message_id': menu_id}]
+            assert store.note(1, note['id'])['deleted'] == 0
+            resumed.telegram.sent.clear()
+            await resumed.refresh_due_views(now=1000 + RENEW_AFTER + 2)
+            assert resumed.telegram.sent == []
+        finally:
+            store.close()
+    asyncio.run(run())
+
+
+def test_scheduled_cleanup_keeps_reply_keyboard_behind_inline_record_actions(bot):
+    async def run():
+        folder = bot.store.current_folder(1)
+        note = saved(bot, folder, 'Запись с действиями', 1001)
+        await bot.show_notes(1, None, folder)
+        menu_id = bot.view_menu_message_id(1)
+        await bot.callback(1, None, None, f"delete:{note['id']}")
+        prompt_id = bot.bottom_state(1)['inline_prompt_id']
+        with bot.store.transaction():
+            bot.store.db.execute('UPDATE telegram_messages SET sent_at=1000')
+        bot.telegram.sent.clear()
+        await bot.refresh_due_views(now=1000 + RENEW_AFTER)
+        assert prompt_id in deleted_ids(bot) and menu_id not in deleted_ids(bot)
+        assert all(m in {'deleteMessage', 'deleteMessages'} for m, _ in bot.telegram.sent)
+        assert bot.store.note(1, note['id'])['deleted'] == 0
+        bot.telegram.sent.clear()
+        await receive(bot, '✅ Заметки', 2001)
+        assert any(p.get('text') == 'Запись с действиями' for _, p in bot.telegram.sent)
     asyncio.run(run())

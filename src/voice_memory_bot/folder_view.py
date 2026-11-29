@@ -13,6 +13,8 @@ from .trash import TRASH_DESCRIPTION, folder_icon
 
 log = logging.getLogger(__name__)
 RENEW_AFTER = 47 * 3600
+# Persisted folder_views.dirty states: 0 = idle, 1 = render, 2 = deletion only.
+CLEANUP_PENDING = 2
 
 
 class FolderViewMixin:
@@ -295,6 +297,29 @@ class FolderViewMixin:
             silent_delivery.reset(token)
             self.view_rendering.discard(owner)
 
+    def view_menu_message_id(self, owner):
+        menu = self.store.one('SELECT message_id FROM bottom_menus WHERE owner=?', (owner,))
+        if not menu:
+            return None
+        state = self.menu_state(owner)
+        if state and state.extra.get('inline_prompt_id') == menu['message_id']:
+            # Record actions use an inline prompt while the previous reply keyboard stays open.
+            return (state.extra.get('return_menu') or {}).get('message_id')
+        return menu['message_id']
+
+    async def clear_expired_view(self, owner, view):
+        # Disarm presence reconciliation before deleting. Keep a durable cleanup
+        # job so a lost response/restart cannot turn it into an unsolicited render.
+        with self.store.transaction():
+            self.store.db.execute("UPDATE folder_views SET dirty=?,displayed_folder_id='',sync_folder_id=NULL "
+                                  "WHERE owner=?", (CLEANUP_PENDING, owner))
+        menu_id = self.view_menu_message_id(owner)
+        leftovers = await self.clear_folder_view(owner, view['thread_id'], all_threads=True, keep_ids=(menu_id,))
+        with self.store.transaction():
+            self.store.db.execute("UPDATE folder_views SET dirty=0,command_message_id=NULL WHERE owner=?", (owner,))
+        # An expired/undeletable message must not cause a new chat notification.
+        log.info('folder view expired owner=%s leftovers=%s', owner, leftovers)
+
     async def refresh_due_views(self, now=None):
         now = time.time() if now is None else now
         for view in self.store.all('SELECT * FROM folder_views'):
@@ -315,7 +340,7 @@ class FolderViewMixin:
                                     "SELECT 1 FROM notes n WHERE n.owner=telegram_messages.owner AND "
                                     "n.message_id=telegram_messages.message_id AND n.deleted=0 "
                                     "AND n.file_id IS NOT NULL AND n.audio_bytes=0)",
-                                    (owner, view['command_message_id']))['age']
+                                    (owner, self.view_menu_message_id(owner)))['age']
             changed = not view['screen'] and (self.store.current_folder(owner) or '') != view['folder_id']
             if not view['dirty'] and not changed and (oldest is None or now - oldest < RENEW_AFTER):
                 continue
@@ -323,7 +348,10 @@ class FolderViewMixin:
                 if not self.view_busy(owner):
                     action = self.store.action(owner)
                     try:
-                        await self.render_folder_view(owner, restore_screen=True)
+                        if view['dirty'] == 1 or changed:
+                            await self.render_folder_view(owner, restore_screen=True)
+                        else:
+                            await self.clear_expired_view(owner, view)
                     except (ProviderError, OSError, ValueError) as exc:
                         log.warning('folder view refresh deferred owner=%s type=%s', owner, type(exc).__name__)
                     finally:
