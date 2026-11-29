@@ -221,12 +221,15 @@ class FolderViewMixin:
                 answer = self.ai_state.result_request(owner, note['id'])
                 if answer:
                     content = '🤖 ' + (content or '')
+                text = content or note['title'] or 'Запись без расшифровки'
                 if note['kind'] == 'photo' and note['file_id']:
                     response = await self.view_send(self.telegram.call, 'sendPhoto', chat_id=owner, photo=note['file_id'],
                         message_thread_id=thread, disable_notification=True,
                         reply_markup=self.note_controls(note, thread))
                     self.messages.record(note, response['message_id'], thread, 'view')
-                for chunk in transcript_chunks(content or note['title'] or 'Запись без расшифровки'):
+                    # The image is the record; send only a real caption after it.
+                    text = content or ''
+                for chunk in transcript_chunks(text):
                     response = await self.view_send(self.telegram.text, owner, chunk, thread, self.note_controls(note, thread))
                     self.messages.record(note, response['message_id'], thread, 'view')
                     if answer:

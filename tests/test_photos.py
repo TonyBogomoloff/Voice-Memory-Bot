@@ -7,6 +7,51 @@ from support.photos import PHOTO, photo_bot, receive_photo
 from voice_memory_bot.providers import ProviderError
 
 
+@pytest.mark.parametrize("caption", ["", "Фото", "Подпись к снимку."])
+@pytest.mark.parametrize("buttons", [False, True])
+def test_folder_photo_has_no_placeholder_and_preserves_real_caption(tmp_path, store, caption, buttons):
+    async def run():
+        store.set_message_buttons(1, buttons)
+        folder = store.create_folder(1, "Фотографии", thread=100)
+        store.select(1, folder["id"])
+        bot = photo_bot(tmp_path, store)
+        await receive_photo(bot, caption)
+        await bot.process(store.claim_note())
+        note = store.notes(1)[0]
+
+        for _ in range(2):
+            bot.telegram.sent.clear()
+            await bot.show_notes(1, 100, folder["id"])
+            photos = [p for m, p in bot.telegram.sent if m == "sendPhoto"]
+            assert len(photos) == 1 and photos[0]["photo"] == "photo-original"
+            assert bool(photos[0]["reply_markup"]["inline_keyboard"]) is buttons
+            photo_index = next(i for i, (m, _) in enumerate(bot.telegram.sent) if m == "sendPhoto")
+            texts = [p["text"] for m, p in bot.telegram.sent[photo_index + 1:] if m == "sendMessage"]
+            assert texts == ([caption] if caption else [])
+            assert len(bot.messages.in_thread(1, note["id"], 100)) == (2 if caption else 1)
+            assert store.note(1, note["id"]) == note
+            assert bot.archive.audio(note).read_bytes() == PHOTO
+    asyncio.run(run())
+
+
+def test_folder_photo_without_caption_keeps_legacy_ai_reply(tmp_path, store):
+    async def run():
+        bot = photo_bot(tmp_path, store)
+        await receive_photo(bot)
+        await bot.process(store.claim_note())
+        note = store.notes(1)[0]
+        bot.ai_state.enqueue(1, note["id"], "button")
+        bot.ai_state.update_request(1, note["id"], state="ready", response="Ответ по снимку", delivery="sent")
+        bot.telegram.sent.clear()
+
+        await bot.show_notes(1, 100, note["folder_id"])
+
+        assert not any(p.get("text") == "Фото" for _, p in bot.telegram.sent)
+        reply = next(p for m, p in bot.telegram.sent if m == "sendMessage" and p["text"] == "🤖 Ответ по снимку")
+        assert reply["reply_to"] == bot.messages.in_thread(1, note["id"], 100)[0]
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("caption", ["", "Сохрани в проект Работа. Подпись к снимку."])
 def test_photo_controls_archive_and_move_delete_source_messages(tmp_path, store, caption):
     async def run():
