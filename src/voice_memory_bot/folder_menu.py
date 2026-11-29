@@ -15,6 +15,8 @@ MENU_COMMANDS = {
     "⚙️ Options": "/options", "📁 Папка": "/options",
 }
 FOLDER_PREFIXES = ("🗑 ", "📁 ", "✅ ", "📌 ", "✓ 📌 ")
+FOLDER_COLUMNS = 3
+FOLDERS_PER_PAGE = 6
 OPTION_ACTIONS = {"✏️ Переименовать": "rename", "🗑 Удалить папку": "dropfolder",
                   "📦 Скачать исходники": "raw", "← К папке": "back"}
 
@@ -86,10 +88,11 @@ class FolderMenuMixin:
         others = [folder for folder in self.store.folders(owner) if folder["id"] not in pinned_ids]
         # Keep pinned shortcuts on the first page; trash can use a spare position.
         trash = next((folder for folder in others if folder['is_trash']), None)
-        if pinned and len(pinned) < 4 and trash:
+        if pinned and len(pinned) < FOLDERS_PER_PAGE and trash:
             pinned = [*pinned, trash]
             others = [folder for folder in others if folder['id'] != trash['id']]
-        return ([pinned] if pinned else []) + [others[i:i + 4] for i in range(0, len(others), 4)] or [[]]
+        folders = [*pinned, *others]
+        return [folders[i:i + FOLDERS_PER_PAGE] for i in range(0, len(folders), FOLDERS_PER_PAGE)] or [[]]
 
     def folder_input_placeholder(self, owner):
         active = self.store.current_folder(owner)
@@ -104,7 +107,7 @@ class FolderMenuMixin:
         buttons = [{"text": folder_icon(folder, folder["id"] == active) + " " + folder["name"],
                     **({"style": "primary"} if folder["id"] == active else {})}
                    for folder in pages[page]]
-        rows = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
+        rows = [buttons[i:i + FOLDER_COLUMNS] for i in range(0, len(buttons), FOLDER_COLUMNS)]
         controls = [{"text": "📁 Папка"}, {"text": "🎛️ Настройки"}]
         if len(pages) > 1:
             while len(rows) < 2:

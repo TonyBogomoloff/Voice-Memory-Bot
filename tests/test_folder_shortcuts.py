@@ -129,11 +129,14 @@ def test_menu_keeps_all_actions_and_long_folder_names_are_distinct(bot):
         first = bot.store.create_folder(1, prefix + "А")
         second = bot.store.create_folder(1, prefix + "Б")
         bot.store.create_folder(1, "Четвёртая")
-        hidden = bot.store.create_folder(1, "Пятая")
+        fifth = bot.store.create_folder(1, "Пятая")
+        bot.store.create_folder(1, "Шестая")
+        hidden = bot.store.create_folder(1, "Седьмая")
         await receive(bot, "/start")
         assert len(reply_keyboard(bot)["keyboard"]) == 3
         assert "📁 " + first["name"] in labels(bot)
         assert "📁 " + second["name"] in labels(bot)
+        assert "📁 " + fifth["name"] in labels(bot)
         assert "📁 " + hidden["name"] not in labels(bot)
         await receive(bot, "📁 " + second["name"], 2)
         assert bot.store.current_folder(1) == second["id"]
@@ -152,7 +155,7 @@ def test_menu_keeps_all_actions_and_long_folder_names_are_distinct(bot):
 
 def test_pages_reach_every_folder_and_arrows_never_become_notes(bot):
     async def run():
-        for n in range(10):
+        for n in range(14):
             bot.store.create_folder(1, f"Проект {n}")
         await receive(bot, "/start")
         initial = bot.store.current_folder(1)
@@ -160,7 +163,8 @@ def test_pages_reach_every_folder_and_arrows_never_become_notes(bot):
         for page in range(3):
             keys = reply_keyboard(bot)["keyboard"]
             folder_labels = [b["text"] for row in keys for b in row if b["text"] != "📁 Папка" and b["text"].startswith(("📁 ", "✅ ", "🗑 "))]
-            assert len(folder_labels) <= 4
+            assert len(folder_labels) == (6 if page < 2 else 4)
+            assert [len(row) for row in keys[:2]] == ([3, 3] if page < 2 else [3, 1])
             seen.update(label.removeprefix("✅ ").removeprefix("📁 ").removeprefix("🗑 ") for label in folder_labels)
             if page < 2:
                 assert keys[2][-1]["text"] == "➡️"
