@@ -18,7 +18,7 @@ def test_dictation_is_archived_without_implicit_ai_even_with_wake_enabled(bot, m
         async def transcribe(path, **kwargs):
             return 'Луна, это текст моей заметки.'
 
-        bot.groq.transcribe = transcribe
+        bot.asr.transcribe = transcribe
         await bot.handle({'message': {'message_id': 10001, 'from': {'id': 1},
             'chat': {'id': 1, 'type': 'private'}, kind: {
                 'file_id': 'audio', 'file_size': 32044, 'duration': 1, 'file_name': 'audio.wav'}}})
@@ -72,7 +72,7 @@ def test_legacy_voice_history_survives_help_refresh_restart_search_and_export(bo
             async def transcribe(path, **kwargs):
                 return f'Голосовая запись номер {i}'
 
-            bot.groq.transcribe = transcribe
+            bot.asr.transcribe = transcribe
             note = await receive(bot, message_id=10001+i, voice=True)
             bot.ai_state.enqueue(1, note['id'], 'folder', conversation=conversation)
             bot.assistant.responses = [step(message=f'Ответ номер {i}')]

@@ -34,7 +34,7 @@ def test_first_folder_voice_name_statuses_keyboard_and_original_survive(tmp_path
                 assert text == 'Давай назовём папку Test 2'
                 return 'Test 2'
 
-            bot.groq.transcribe = transcribe
+            bot.asr.transcribe = transcribe
             bot.folder_namer = SimpleNamespace(folder_name=extract)
             await receive_voice(bot, 1001, None)
             assert [f['name'] for f in store.folders(1)] == ['Заметки', 'Test 2', 'Корзина']
@@ -178,7 +178,7 @@ def test_voice_rename_preserves_folder_notes_and_receipt_across_restart(tmp_path
                 assert text == 'Давай переименуем эту папку в Рабочие идеи'
                 return 'Рабочие идеи'
 
-            bot.groq.transcribe = transcribe
+            bot.asr.transcribe = transcribe
             bot.folder_namer = SimpleNamespace(folder_name=extract)
             await bot.callback(1, None, 500, f'rename:{identity}')
             assert 'голосовое' in last_message(bot)['text']
@@ -191,7 +191,7 @@ def test_voice_rename_preserves_folder_notes_and_receipt_across_restart(tmp_path
             store = Store(tmp_path / 'db', Limits())
             store.recover_runtime()
             bot = make_bot(tmp_path, store)
-            bot.groq.transcribe = transcribe
+            bot.asr.transcribe = transcribe
             bot.folder_namer = SimpleNamespace(folder_name=extract)
             await bot.create_folder_from_voice(1, None, {'message_id': 1001}, rename_id=identity)
             assert calls == ['asr', 'name']

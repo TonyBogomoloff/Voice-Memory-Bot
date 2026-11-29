@@ -35,7 +35,7 @@ def test_explicit_chat_voice_reply_history_new_conversation_and_model_change(bot
         await bot.new_ai_conversation(1, 100, folder["id"])
         invitation = bot.store.one("SELECT message_id FROM ai_links ORDER BY rowid DESC LIMIT 1")["message_id"]
         first = await receive(bot, thread=100, voice=True, reply=invitation)
-        assert first["entry_type"] == "ai" and bot.router.calls == 0 and bot.groq.calls == 1
+        assert first["entry_type"] == "ai" and bot.router.calls == 0 and bot.asr.calls == 1
         progress = bot.telegram.sent[-1][1]
         assert progress["thread"] == 100 and progress["reply_to"] == first["transcript_message_id"]
         await bot.process_ai(bot.ai_state.claim())
@@ -104,7 +104,7 @@ def test_button_waits_for_instruction_and_keeps_selected_note_context(bot):
         assert bot.assistant.calls[-1][0]['selected_note'] == payload['selected_note']
         assert bot.assistant.calls[-1][0]['history'][0]['user'] == 'Сделай краткое резюме'
         assert bot.store.note(1, note['id']) == original
-        assert bot.groq.calls == 1
+        assert bot.asr.calls == 1
         assert bot.store.action(1) is None
         plain = await receive(bot, 'Обычная заметка', 203)
         assert plain['entry_type'] == 'note' and bot.ai_state.claim() is None

@@ -110,7 +110,7 @@ def test_document_saved_before_source_cleanup_without_asr(bot):
         note = bot.store.notes(1)[0]
         assert note['state'] == 'ready' and note['original_name'] == 'report.pdf'
         assert bot.archive.audio(note).read_bytes() == raw
-        assert bot.groq.calls == 0
+        assert bot.asr.calls == 0
         bot.telegram.sent.clear()
         await bot.clear_folder_view(1, None, all_threads=True)
         assert any(method in {'deleteMessage', 'deleteMessages'} and 200 in payload.get('message_ids', [payload.get('message_id')])
@@ -173,7 +173,7 @@ def test_large_raw_zip_uses_local_api_without_cloud_sized_parts(bot, tmp_path):
 
 def test_config_allows_large_exports_only_with_local_api(tmp_path):
     path = tmp_path / 'config.json'
-    values = {'bot_token': '123:secret', 'groq_voice': 'secret', 'allowed_user_ids': [1],
+    values = {'bot_token': '123:secret', 'openai_api_key': 'secret', 'allowed_user_ids': [1],
               'limits': {'max_file_bytes': 100_000_000, 'export_part_bytes': 1_950_000_000}}
     path.write_text(json.dumps(values))
     with pytest.raises(ValueError, match='облачного'):

@@ -1,7 +1,7 @@
 import asyncio
 
 import pytest
-from support.base import FakeGroq, FakeRouter, FakeTelegram
+from support.base import FakeASR, FakeRouter, FakeTelegram
 from support.commands import bot as bot
 from support.commands import receive
 from support.menus import reply_keyboard
@@ -77,7 +77,7 @@ def test_inline_help_survives_restart_and_folder_buttons_still_work(bot):
                                  (HELP_TOPICS["folders"][0],))
         bot.store.select(1, original)
         index = await bot.show_help(1)
-        restarted = Bot(bot.config, bot.store, FakeTelegram(), FakeGroq(), FakeRouter())
+        restarted = Bot(bot.config, bot.store, FakeTelegram(), FakeASR(), FakeRouter())
         restarted.telegram.message_sequence = 2000
         demo = await tap(restarted, index, "help:ai")
         assert last_message(restarted)["caption"] == "\n\n".join(HELP_TOPICS["ai"])

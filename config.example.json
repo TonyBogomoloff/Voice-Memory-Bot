@@ -1,8 +1,8 @@
 {
   "bot_token_your_audio_notes": "",
   "allowed_user_ids": [],
-  "groq_voice": "",
-  "groq_model": "whisper-large-v3-turbo",
+  "openai_api_key": "",
+  "asr_model": "gpt-transcribe",
   "data_dir": "data",
   "telegram_api_base": "https://api.telegram.org",
   "telegram_file_root": "",

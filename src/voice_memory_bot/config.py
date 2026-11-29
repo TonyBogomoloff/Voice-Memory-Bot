@@ -33,9 +33,9 @@ class Limits:
 class Config:
     bot_token: str = field(repr=False)
     allowed_user_ids: frozenset[int]
-    groq_voice: str = field(repr=False)
+    openai_api_key: str = field(repr=False)
     data_dir: Path
-    groq_model: str = "whisper-large-v3-turbo"
+    asr_model: str = "gpt-transcribe"
     llm: LLMConfig = field(default_factory=LLMConfig)
     limits: Limits = field(default_factory=Limits)
     assistant_models: tuple[str, ...] = ()
@@ -55,9 +55,14 @@ class Config:
         token = secrets.get("bot_token_your_audio_notes") or raw.get("bot_token", "")
         if not isinstance(token, str) or ":" not in token or any(c.isspace() for c in token):
             raise ValueError("bot_token_your_audio_notes: нужен токен нового бота")
-        key = secrets.get("groq_voice") or raw.get("groq_voice", "")
+        key = (secrets.get("openai_secret_key") or secrets.get("openai_api_key")
+               or raw.get("openai_api_key", ""))
         if not isinstance(key, str) or not key.strip():
-            raise ValueError("groq_voice: нужен ключ Groq")
+            raise ValueError("openai_api_key: нужен ключ OpenAI (openai_secret_key в общем конфиге)")
+        asr_model = raw.get("asr_model", "gpt-transcribe")
+        if (not isinstance(asr_model, str) or not 1 <= len(asr_model) <= 100
+                or any(not (c.isalnum() or c in "-._") for c in asr_model)):
+            raise ValueError("asr_model: нужен идентификатор модели распознавания OpenAI")
         llm = LLMConfig(**raw.get("llm", {}))
         if llm.provider != "codex" or llm.effort not in {"low", "medium", "high"}:
             raise ValueError("MVP поддерживает llm.provider=codex и effort=low/medium/high")
@@ -102,6 +107,6 @@ class Config:
         if not directory.is_absolute():
             directory = path.resolve().parent / directory
         return cls(token, frozenset(ids), key, directory.resolve(),
-                   raw.get("groq_model", "whisper-large-v3-turbo"), llm, limits, tuple(models),
+                   asr_model, llm, limits, tuple(models),
                    name_model, api_base, Path(file_root).resolve() if local_api else None,
                    obsidian_url, obsidian_port)

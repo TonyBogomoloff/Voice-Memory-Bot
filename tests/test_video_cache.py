@@ -217,7 +217,7 @@ def test_preparation_uses_secrets_next_to_configured_app_symlink(tmp_path, monke
     app.symlink_to(physical, target_is_directory=True)
     (physical / 'config.json').write_text(json.dumps({'allowed_user_ids': [1]}))
     (project / 'config.json').write_text(json.dumps({
-        'my_chat_id': 1, 'bot_token_your_audio_notes': '123:test', 'groq_voice': 'test'}))
+        'my_chat_id': 1, 'bot_token_your_audio_notes': '123:test', 'openai_api_key': 'test'}))
     async def check(telegram, videos, owner, **kwargs):
         assert owner == 1 and kwargs['check_only']
         assert telegram.video_cache.path == physical / 'data' / CACHE_NAME

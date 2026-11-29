@@ -25,7 +25,7 @@ from .media import MediaProcessor
 from .message_store import MessageStore
 from .note_service import NoteService
 from .obsidian_menu import ObsidianMenuMixin
-from .providers import CodexRouter, Groq, ProviderError, Telegram, silent_delivery
+from .providers import CodexRouter, OpenAITranscription, ProviderError, Telegram, silent_delivery
 from .reply_move import ReplyMoveMixin
 from .routing import fallback_title
 from .scheduling import dispatch_by_owner, run_for_owners
@@ -70,13 +70,13 @@ HOME = keyboard([button("📂 Все папки", "folders"), button("＋ Нов
                 [button("⚙️ Настройки", "settings:all"), button("ℹ️ Помощь", "help")])
 
 class Bot(TrashMixin, ObsidianMenuMixin, ReplyMoveMixin, BottomMenuMixin, FolderNamingMixin, FolderViewMixin, FolderMenuMixin, CleanupMixin, AIBotMixin):
-    def __init__(self, config: Config, store: Store, telegram: Telegram, groq: Groq, router: CodexRouter,
+    def __init__(self, config: Config, store: Store, telegram: Telegram, asr: OpenAITranscription, router: CodexRouter,
                  assistant=None):
         self.config, self.store = config, store
-        self.telegram, self.groq, self.router = telegram, groq, router
+        self.telegram, self.asr, self.router = telegram, asr, router
         self.telegram.video_cache = VideoFileCache(config.data_dir / CACHE_NAME, config.bot_token.split(":", 1)[0])
         self.archive = Archive(config.data_dir / "notes")
-        self.media = MediaProcessor(store, self.archive, telegram, groq, config.limits)
+        self.media = MediaProcessor(store, self.archive, telegram, asr, config.limits)
         self.messages = MessageStore(store)
         self.recent = defaultdict(deque)
         self.export_locks = defaultdict(asyncio.Lock)
@@ -386,7 +386,7 @@ class Bot(TrashMixin, ObsidianMenuMixin, ReplyMoveMixin, BottomMenuMixin, Folder
                     raise ValueError(f"Пришли файл размером до {self.config.limits.max_file_bytes // 1_000_000} MB")
                 if duration > self.config.limits.max_audio_seconds:
                     raise ValueError(f"Максимальная длительность — {self.config.limits.max_audio_seconds // 60} минут")
-                # Uploaded documents lack reliable duration; probe the saved file before calling Groq.
+                # Uploaded documents lack reliable duration; probe the saved file before transcription.
                 note, created = self.store.add_note(owner, folder, message, kind, media["file_id"],
                                                     extension, size, duration,
                                                     transcript=message.get("caption", "") if kind in {"photo", "file", "video"} else None)

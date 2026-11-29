@@ -1,7 +1,7 @@
 import asyncio
 
 import pytest
-from support.base import FakeGroq, FakeRouter, FakeTelegram
+from support.base import FakeASR, FakeRouter, FakeTelegram
 from support.commands import bot as bot
 from support.commands import receive
 from support.menus import labels, reply_keyboard
@@ -104,7 +104,7 @@ def test_all_folders_are_reachable_and_stale_labels_never_archive(bot):
 def test_menu_binding_survives_restart_and_is_owner_scoped(bot):
     async def run():
         await receive(bot, "/settings", 1000)
-        restarted = Bot(bot.config, bot.store, FakeTelegram(), FakeGroq(), FakeRouter())
+        restarted = Bot(bot.config, bot.store, FakeTelegram(), FakeASR(), FakeRouter())
         await receive(restarted, "🤖 Настройки ИИ", 1001)
         assert restarted.bottom_state(1)["screen"] == "aisettings"
         assert restarted.store.notes(1) == []
@@ -130,7 +130,7 @@ def test_confirmations_cancel_expire_and_do_not_delete_after_restart(bot):
         assert bot.store.folder(1, folder)["removed"] == 0
         await bot.callback(1, None, None, f"dropfolder:{folder}")
         token = bot.folder_delete_confirmations[1][0]
-        restarted = Bot(bot.config, bot.store, FakeTelegram(), FakeGroq(), FakeRouter())
+        restarted = Bot(bot.config, bot.store, FakeTelegram(), FakeASR(), FakeRouter())
         with pytest.raises(ValueError, match="устарело"):
             await restarted.callback(1, None, None, f"confirmdrop:{token}")
         assert not bot.store.folder(1, folder)['removed']
@@ -212,7 +212,7 @@ def test_selected_note_ai_keeps_bottom_menu_and_inline_cancel_survives_restart(b
         assert bot.bottom_state(1) == bottom and reply_keyboard(bot) == keyboard
         assert bot.store.action(1).startswith("ai_note:")
         assert bot.ai_state.claim() is None
-        restarted = Bot(bot.config, bot.store, FakeTelegram(), FakeGroq(), FakeRouter())
+        restarted = Bot(bot.config, bot.store, FakeTelegram(), FakeASR(), FakeRouter())
         await restarted.callback(1, None, prompt_id, cancel['callback_data'])
         assert restarted.store.action(1) is None
         assert restarted.bottom_state(1) == bottom

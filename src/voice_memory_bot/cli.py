@@ -14,13 +14,13 @@ from pathlib import Path
 from .bot import Bot
 from .config import Config
 from .diagnostics import inspect_database
-from .providers import CodexRouter, Groq, ProviderError, Telegram
+from .providers import CodexRouter, OpenAITranscription, ProviderError, Telegram
 from .store import Store
 
 
 async def check(config, live):
     result = {"config": "valid", "allowed_users": len(config.allowed_user_ids),
-              "asr": config.groq_model, "llm": config.llm.model, "effort": config.llm.effort,
+              "asr": config.asr_model, "llm": config.llm.model, "effort": config.llm.effort,
               "ffprobe": bool(shutil.which("ffprobe")), "codex": bool(shutil.which(config.llm.binary))}
     if live:
         router = CodexRouter(config.llm)
@@ -50,13 +50,13 @@ async def run(config):
             raise ValueError("Для этого data_dir бот уже запущен") from None
         store = Store(config.data_dir / "archive.sqlite3", config.limits)
         telegram = Telegram(config.bot_token, api_base=config.telegram_api_base, file_root=config.telegram_file_root)
-        groq = Groq(config.groq_voice, config.groq_model)
+        asr = OpenAITranscription(config.openai_api_key, config.asr_model)
         try:
-            await Bot(config, store, telegram, groq, CodexRouter(config.llm)).start()
+            await Bot(config, store, telegram, asr, CodexRouter(config.llm)).start()
         finally:
             store.close()
             await telegram.close()
-            await groq.close()
+            await asr.close()
 
 
 def configure_logging():
@@ -79,7 +79,7 @@ def main():
     parser.add_argument("command", choices=["run", "check", "diagnose"])
     parser.add_argument("--database", type=Path, help="diagnose: путь к SQLite, без загрузки конфига и секретов")
     parser.add_argument("--config", type=Path, default=Path("config.json"))
-    parser.add_argument("--secrets", type=Path, help="Общий конфиг: bot_token_your_audio_notes и groq_voice")
+    parser.add_argument("--secrets", type=Path, help="Общий конфиг: bot_token_your_audio_notes и openai_secret_key")
     parser.add_argument("--live", action="store_true", help="check: проверить getMe и вход Codex без отправки сообщений")
     args = parser.parse_args()
     if args.command == "diagnose" and args.database is None:

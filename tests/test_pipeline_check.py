@@ -31,7 +31,7 @@ def test_smoke_check_uses_selected_folder_and_preserves_original(monkeypatch, ca
         raise AssertionError("Selected folders must not depend on a classifier")
 
     monkeypatch.setattr(module.subprocess, "run", synthesize)
-    monkeypatch.setattr(module, "Groq", lambda *args: Speech())
+    monkeypatch.setattr(module, "OpenAITranscription", lambda *args: Speech())
     monkeypatch.setattr(module.CodexRouter, "classify", no_classifier)
     code = asyncio.run(module.check(Config("1:token", frozenset({1}), "secret", tmp_path)))
     result = json.loads(capsys.readouterr().out)

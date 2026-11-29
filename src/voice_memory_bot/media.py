@@ -13,9 +13,9 @@ def fingerprint(path):
 
 
 class MediaProcessor:
-    def __init__(self, store, archive, telegram, groq, limits):
+    def __init__(self, store, archive, telegram, asr, limits):
         self.store, self.archive = store, archive
-        self.telegram, self.groq, self.limits = telegram, groq, limits
+        self.telegram, self.asr, self.limits = telegram, asr, limits
 
     async def capture(self, note):
         path = self.archive.audio(note)
@@ -34,7 +34,7 @@ class MediaProcessor:
                 raise ProviderError("asr_file_too_large")
             duration = await self.probe_duration(path)
             self.store.reserve_asr(note["owner"], duration)
-            transcript = await self.groq.transcribe(path)
+            transcript = await self.asr.transcribe(path)
             if not transcript:
                 raise ProviderError("no_speech")
             self.store.update_note(note["owner"], note["id"], transcript=transcript)

@@ -61,7 +61,7 @@ class FolderNamingMixin:
                 if duration > 60:
                     raise ValueError('Для названия папки хватит голосового до одной минуты.')
                 self.store.reserve_asr(owner, duration)
-                transcript = await self.groq.transcribe(path, prompt=
+                transcript = await self.asr.transcribe(path, prompt=
                     'Folder names / Названия папок.')
                 with self.store.transaction():
                     self.store.db.execute('INSERT INTO folder_name_inputs(owner,message_id,transcript) VALUES (?,?,?) '

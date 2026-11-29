@@ -1,4 +1,4 @@
-"""Opt-in live Groq → selected folder → archive check with synthetic speech.
+"""Opt-in live GPT-Transcribe → selected folder → archive check with synthetic Ogg/Opus speech.
 
 No messages are sent to Telegram. Requires ffmpeg with its built-in flite filter.
 """
@@ -17,7 +17,7 @@ from pathlib import Path
 
 from voice_memory_bot.bot import Bot
 from voice_memory_bot.config import Config
-from voice_memory_bot.providers import CodexRouter, Groq, ProviderError
+from voice_memory_bot.providers import CodexRouter, OpenAITranscription, ProviderError
 from voice_memory_bot.store import Store
 
 
@@ -48,29 +48,29 @@ async def check(config):
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="voice-memory-live-") as directory:
         root = Path(directory)
-        audio = root / "synthetic.wav"
+        audio = root / "synthetic.ogg"
         subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
             "flite=text='Save this in project Game. Make the menu buttons bigger.':voice=slt",
-            "-ar", "16000", "-ac", "1", str(audio)], check=True, timeout=30,
+            "-ar", "16000", "-ac", "1", "-c:a", "libopus", str(audio)], check=True, timeout=30,
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         config = replace(config, data_dir=root / "app")
         store = Store(root / "smoke.sqlite3", config.limits)
-        groq = Groq(config.groq_voice, config.groq_model)
+        asr = OpenAITranscription(config.openai_api_key, config.asr_model)
         try:
             owner = next(iter(config.allowed_user_ids))
             store.ensure_user(owner)
             project = store.create_folder(owner, "Game")
             store.select(owner, project["id"])
             note, _ = store.add_note(owner, store.current_folder(owner), {"message_id": 1}, "voice", "synthetic-only",
-                                     "wav", audio.stat().st_size, 10)
-            bot = Bot(config, store, LocalTelegram(audio), groq, CodexRouter(config.llm))
+                                     "ogg", audio.stat().st_size, 10)
+            bot = Bot(config, store, LocalTelegram(audio), asr, CodexRouter(config.llm))
             await bot.process(store.claim_note())
             saved = store.note(owner, note["id"])
             paths = bot.archive.export([saved], store.folders(owner), root / "export", True, 45000000)
             with zipfile.ZipFile(paths[0]) as archive:
-                filename = next(n for n in archive.namelist() if n.endswith(".wav"))
+                filename = next(n for n in archive.namelist() if n.endswith(".ogg"))
                 original_ok = archive.read(filename) == audio.read_bytes()
-            result = {"asr": config.groq_model,
+            result = {"asr": config.asr_model,
                       "transcription_nonempty": bool(saved["transcript"]),
                       "selected_folder_preserved": saved["folder_id"] == project["id"],
                       "original_export_unchanged": original_ok, "state": saved["state"],
@@ -80,7 +80,7 @@ async def check(config):
             return 0 if all([result["transcription_nonempty"], result["selected_folder_preserved"],
                              original_ok, saved["state"] == "ready"]) else 1
         finally:
-            await groq.close()
+            await asr.close()
             store.close()
 
 

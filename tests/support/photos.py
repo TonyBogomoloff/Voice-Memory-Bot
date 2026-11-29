@@ -23,5 +23,5 @@ def photo_bot(tmp_path, store):
     async def no_audio_or_llm(*args):
         raise AssertionError("Photos must not use audio processing or LLM routing")
     bot.telegram.download = download
-    bot.groq.transcribe = bot.router.classify = bot.media.probe_duration = no_audio_or_llm
+    bot.asr.transcribe = bot.router.classify = bot.media.probe_duration = no_audio_or_llm
     return bot

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import mimetypes
 import os
 import tempfile
 from contextlib import ExitStack
@@ -416,8 +417,8 @@ class Telegram:
             partial.unlink(missing_ok=True)
 
 
-class Groq:
-    def __init__(self, api_key, model="whisper-large-v3-turbo", client=None):
+class OpenAITranscription:
+    def __init__(self, api_key, model="gpt-transcribe", client=None):
         self._key, self.model = api_key, model
         self.client = client or httpx.AsyncClient(timeout=httpx.Timeout(120, connect=10),
                                                 follow_redirects=False, trust_env=False)
@@ -428,26 +429,23 @@ class Groq:
     async def transcribe(self, path: Path, *, prompt: str | None = None) -> str:
         try:
             with path.open("rb") as handle:
-                response = await self.client.post("https://api.groq.com/openai/v1/audio/transcriptions",
+                response = await self.client.post("https://api.openai.com/v1/audio/transcriptions",
                     headers={"Authorization": f"Bearer {self._key}"},
-                    data={"model": self.model, "response_format": "verbose_json", "temperature": "0",
-                          **({"prompt": prompt} if prompt else {})},
-                    files={"file": (path.name, handle, "application/octet-stream")})
+                    data={"model": self.model, **({"prompt": prompt} if prompt else {})},
+                    files={"file": (path.name, handle,
+                                    mimetypes.guess_type(path.name)[0] or "application/octet-stream")})
         except httpx.HTTPError:
-            raise ProviderError("groq_transport_unknown") from None
+            raise ProviderError("openai_transport_unknown") from None
         if response.status_code != 200:
-            raise ProviderError(f"groq_{response.status_code}")
+            raise ProviderError(f"openai_{response.status_code}")
         try:
             body = response.json()
             text = body["text"]
             if not isinstance(text, str) or len(text) > 200_000:
                 raise ValueError
-            segments = body.get("segments", [])
-            if segments and all(s.get("no_speech_prob", 0) > .8 for s in segments):
-                return ""
             return text.strip()
-        except (ValueError, KeyError, TypeError, AttributeError):
-            raise ProviderError("groq_invalid_response") from None
+        except (ValueError, KeyError, TypeError):
+            raise ProviderError("openai_invalid_response") from None
 
 
 ROUTING_SCHEMA = {

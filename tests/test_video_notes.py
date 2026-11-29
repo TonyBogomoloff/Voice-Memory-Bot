@@ -25,6 +25,6 @@ def test_video_note_is_transcribed_archived_once_and_keeps_selected_folder(tmp_p
         assert saved["folder_id"] == folder["id"]
         assert bot.archive.audio(saved).exists() and saved["audio_bytes"] > 0
         assert media_label(saved) == "Видеокружок"
-        assert bot.groq.calls == 1 and len(store.notes(1)) == 1
+        assert bot.asr.calls == 1 and len(store.notes(1)) == 1
         assert any(saved["transcript"] in payload.get("text", "") for _, payload in bot.telegram.sent)
     asyncio.run(run())

@@ -10,7 +10,7 @@ from support.base import add, make_bot, receive_voice, route_result
 
 from voice_memory_bot.archive import Archive
 from voice_memory_bot.config import Config, Limits, LLMConfig
-from voice_memory_bot.providers import CodexRouter, Groq, ProviderError, Telegram
+from voice_memory_bot.providers import CodexRouter, OpenAITranscription, ProviderError, Telegram
 from voice_memory_bot.routing import decide
 from voice_memory_bot.store import Store
 
@@ -186,12 +186,12 @@ def test_provider_errors_do_not_expose_credentials_or_transcripts(tmp_path):
                                                 "description": "SENSITIVE PROVIDER RESPONSE SECRET"})
             return httpx.Response(429, text="SENSITIVE PROVIDER RESPONSE")
         client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-        groq = Groq("SECRET", client=client)
+        asr = OpenAITranscription("SECRET", client=client)
         path = tmp_path / "voice.ogg"
         path.write_bytes(b"audio")
         with pytest.raises(ProviderError) as error:
-            await groq.transcribe(path)
-        assert str(error.value) == "groq_429"
+            await asr.transcribe(path)
+        assert str(error.value) == "openai_429"
         telegram = Telegram("123:SECRET", client=client)
         with pytest.raises(ProviderError) as error:
             await telegram.call("getMe")
@@ -275,7 +275,7 @@ def test_long_transcript_is_sent_as_complete_text_messages(tmp_path, store, thre
         raw = "Сохрани в проект Игра.\n" + "Идея 🚀 <текст> & ещё одна.\n" * 400
         async def transcribe(_):
             return raw
-        bot.groq.transcribe = transcribe
+        bot.asr.transcribe = transcribe
         await receive_voice(bot, thread=thread)
         await bot.process(store.claim_note())
         messages = [payload for method, payload in bot.telegram.sent
@@ -325,14 +325,14 @@ def test_voice_failure_removes_status_and_can_retry(tmp_path, store):
     async def run():
         store.create_folder(1, "Игра", thread=100)
         bot = make_bot(tmp_path, store)
-        bot.groq.error = "groq_429"
+        bot.asr.error = "openai_429"
         await receive_voice(bot)
         await bot.process(store.claim_note())
         note = store.notes(1)[0]
         assert note["state"] == "asr_failed" and note["status_message_id"] is None
         assert note["transcript_delivery"] == "pending"
         assert "Не удалось конвертировать" in bot.telegram.sent[-1][1]["text"]
-        bot.groq.error = None
+        bot.asr.error = None
         await bot.callback(1, 100, note["result_message_id"], f"retry:{note['id']}")
         assert bot.telegram.sent[-1][0] == "editMessageText"
         assert bot.telegram.sent[-1][1]["text"] == "Конвертирую в текст…"
@@ -456,19 +456,19 @@ def test_asr_failure_preserves_audio_and_retry_needs_no_folder_classifier(tmp_pa
         store.create_folder(1, "Игра")
         bot = make_bot(tmp_path, store)
         note = add(store, kind="voice", file_id="voice-id", extension="wav", size=32044, duration=1)
-        bot.groq.error = "groq_429"
+        bot.asr.error = "openai_429"
         await bot.process(store.claim_note())
         saved = store.note(1, note["id"])
         assert saved["state"] == "asr_failed" and bot.archive.audio(saved).exists()
-        bot.groq.error, bot.router.error = None, True
+        bot.asr.error, bot.router.error = None, True
         store.retry(1, note["id"])
         await bot.process(store.claim_note())
         saved = store.note(1, note["id"])
         assert saved["state"] == "ready" and saved["routing"] == "manual"
-        assert saved["folder_id"] == note["source_folder"] and bot.groq.calls == 2
+        assert saved["folder_id"] == note["source_folder"] and bot.asr.calls == 2
         with pytest.raises(ValueError, match="уже обработана"):
             store.retry(1, note["id"])
-        assert bot.groq.calls == 2
+        assert bot.asr.calls == 2
     asyncio.run(run())
 
 
@@ -535,9 +535,9 @@ def test_config_reads_only_named_bot_from_shared_secrets(tmp_path, monkeypatch):
     monkeypatch.setenv("VOICE_MEMORY_WEB_PORT", "unused")
     secrets = tmp_path / "shared.json"
     secrets.write_text(json.dumps({"bot_token": "123:WRONG_BOT", "bot_token_your_audio_notes": "456:RIGHT",
-                                   "groq_voice": "KEY"}))
+                                   "openai_secret_key": "KEY"}))
     config = Config.load(app, secrets)
-    assert config.bot_token == "456:RIGHT" and config.groq_voice == "KEY"
+    assert config.bot_token == "456:RIGHT" and config.openai_api_key == "KEY"
     assert config.folder_name_model == "naming-model"
     assert "RIGHT" not in repr(config) and "KEY" not in repr(config)
     app.write_text(json.dumps({"allowed_user_ids": []}))

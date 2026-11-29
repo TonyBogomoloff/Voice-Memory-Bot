@@ -88,7 +88,7 @@ class FakeTelegram:
         return len(data), hashlib.sha256(data).hexdigest()
 
 
-class FakeGroq:
+class FakeASR:
     calls = 0
     error = None
 
@@ -113,7 +113,7 @@ class FakeRouter:
 
 def make_bot(tmp_path, store):
     config = Config("123:secret", frozenset({1}), "secret", tmp_path)
-    app = Bot(config, store, FakeTelegram(), FakeGroq(), FakeRouter())
+    app = Bot(config, store, FakeTelegram(), FakeASR(), FakeRouter())
     app.folder_namer = app.router
     return app
 

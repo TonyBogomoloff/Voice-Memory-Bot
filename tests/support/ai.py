@@ -1,6 +1,6 @@
 import pytest
 
-from support.base import FakeGroq, FakeTelegram
+from support.base import FakeASR, FakeTelegram
 from voice_memory_bot.bot import Bot
 from voice_memory_bot.config import Config, Limits
 from voice_memory_bot.store import Store
@@ -43,7 +43,7 @@ def bot(tmp_path):
     store.ensure_user(1)
     store.ensure_user(2)
     config = Config("1:token", frozenset({1, 2}), "key", tmp_path, assistant_models=("another-model",))
-    app = Bot(config, store, FakeTelegram(), FakeGroq(), Router(), Assistant())
+    app = Bot(config, store, FakeTelegram(), FakeASR(), Router(), Assistant())
     yield app
     store.close()
 

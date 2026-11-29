@@ -17,7 +17,7 @@ def test_custom_folder_wins_over_legacy_telegram_topic_and_spoken_folder(tmp_pat
             return "Сохрани в папку Test2. Ещё одна заметка."
         async def classifier(*args):
             raise AssertionError("Folder routing must not depend on an LLM")
-        bot.groq.transcribe, bot.router.classify = transcript, classifier
+        bot.asr.transcribe, bot.router.classify = transcript, classifier
         for message_id, thread, folder in [(10, 100, second), (20, 200, second), (30, 100, second)]:
             bot.telegram.sent.clear()
             await receive_voice(bot, message_id, thread)
