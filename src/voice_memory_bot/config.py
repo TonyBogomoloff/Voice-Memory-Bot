@@ -78,10 +78,10 @@ class Config:
                 not (c.isalnum() or c in "-._") for c in name_model):
             raise ValueError("folder_name_model: нужен идентификатор модели")
         options = dict(raw.get("limits", {}))
-        for key in ("max_file_bytes", "max_user_storage_bytes", "export_part_bytes"):
-            override = os.getenv("VOICE_MEMORY_" + key.upper())
+        for limit_name in ("max_file_bytes", "max_user_storage_bytes", "export_part_bytes"):
+            override = os.getenv("VOICE_MEMORY_" + limit_name.upper())
             if override is not None:
-                options[key] = int(override)
+                options[limit_name] = int(override)
         limits = Limits(**options)
         if any(type(v) is not int or v <= 0 for v in vars(limits).values()):
             raise ValueError("Все limits должны быть положительными целыми числами")
