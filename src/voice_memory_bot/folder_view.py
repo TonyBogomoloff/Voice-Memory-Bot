@@ -224,12 +224,18 @@ class FolderViewMixin:
                 if answer:
                     content = '🤖 ' + (content or '')
                 text = content or note['title'] or 'Запись без расшифровки'
-                if note['kind'] == 'photo' and note['file_id']:
-                    response = await self.view_send(self.telegram.call, 'sendPhoto', chat_id=owner, photo=note['file_id'],
+                media = note['kind']
+                if media == 'file' and ((note.get('mime_type') or '').startswith('video/')
+                                        or note['extension'] in {'mp4', 'mov', 'mkv', 'webm', 'avi'}):
+                    media = 'document'
+                if media in {'photo', 'video', 'document'} and note['file_id']:
+                    # Telegram requires the original media type when reusing a file_id.
+                    response = await self.view_send(self.telegram.call, 'send' + media.title(), chat_id=owner,
+                        **{media: note['file_id']},
                         message_thread_id=thread, disable_notification=True,
                         reply_markup=self.note_controls(note, thread))
                     self.messages.record(note, response['message_id'], thread, 'view')
-                    # The image is the record; send only a real caption after it.
+                    # The media is the record; send only a real caption after it.
                     text = content or ''
                 for chunk in transcript_chunks(text):
                     response = await self.view_send(self.telegram.text, owner, chunk, thread, self.note_controls(note, thread))

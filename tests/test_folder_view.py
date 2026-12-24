@@ -467,3 +467,21 @@ def test_scheduled_cleanup_keeps_reply_keyboard_behind_inline_record_actions(bot
         await receive(bot, '✅ Заметки', 2001)
         assert any(p.get('text') == 'Запись с действиями' for _, p in bot.telegram.sent)
     asyncio.run(run())
+
+
+@pytest.mark.parametrize('kind,field', [('video', 'video'), ('file', 'document')])
+def test_return_to_folder_restores_video_once(bot, kind, field):
+    async def run():
+        inbox = bot.store.ensure_user(1)
+        other = bot.store.create_folder(1, 'Работа')['id']
+        note, _ = bot.store.add_note(1, inbox, {'message_id': 1001}, kind, 'original-video', 'mp4',
+                                     transcript='Подпись')
+        bot.store.update_note(1, note['id'], state='ready', delivery='sent', transcript_delivery='sent')
+        await bot.show_notes(1, None, other)
+        assert not any(field in payload for _, payload in bot.telegram.sent)
+        bot.telegram.sent.clear()
+        await bot.show_notes(1, None, inbox)
+        assert [p[field] for m, p in bot.telegram.sent if m == 'send' + field.title()] == ['original-video']
+        assert sum(p.get('text') == 'Подпись' for _, p in bot.telegram.sent) == 1
+
+    asyncio.run(run())
