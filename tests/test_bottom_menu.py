@@ -334,3 +334,21 @@ def test_delayed_keyboard_alias_is_silent_and_preserves_current_action(bot, labe
         assert bot.store.action(1) == "ai_names"
         assert bot.store.notes(1) == []
     asyncio.run(run())
+
+
+def test_rejected_video_preserves_folder_grid(bot):
+    async def run():
+        for number in range(10):
+            bot.store.create_folder(1, f"Папка {number}")
+        await receive(bot, "/start")
+        await receive(bot, "➡️", 2)
+        previous = bot.folder_keyboard(1)
+        assert len(previous["keyboard"][0]) == 3
+        await bot.handle({"message": {"message_id": 3, "from": {"id": 1},
+                          "chat": {"id": 1, "type": "private"},
+                          "video": {"file_id": "big", "file_size": 30_000_000}}})
+        assert "20 MB" in last_message(bot)["text"]
+        assert last_message(bot)["keyboard"] == previous
+        assert bot.bottom_state(1)["screen"] == "root"
+
+    asyncio.run(run())

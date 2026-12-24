@@ -421,6 +421,9 @@ class Bot(TrashMixin, ObsidianMenuMixin, ReplyMoveMixin, BottomMenuMixin, Folder
             if move_callback:
                 return await self.telegram.call("answerCallbackQuery", callback_query_id=callback["id"],
                                                 text=str(exc)[:200], show_alert=True)
+            if (not callback and not self.store.action(owner) and self.store.current_folder(owner)
+                    and any(message.get(k) for k in ("video", "video_note", "document", "audio", "voice", "photo"))):
+                return await self.refresh_folder_keyboard(owner, thread, force=True, notice=str(exc))
             await self.show(owner, str(exc), thread, HOME)
 
     def source_folder(self, owner, thread, message=None):
