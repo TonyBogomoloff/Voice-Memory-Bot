@@ -174,10 +174,31 @@ def test_large_raw_zip_uses_local_api_without_cloud_sized_parts(bot, tmp_path):
 def test_config_allows_large_exports_only_with_local_api(tmp_path):
     path = tmp_path / 'config.json'
     values = {'bot_token': '123:secret', 'openai_api_key': 'secret', 'allowed_user_ids': [1],
-              'limits': {'max_file_bytes': 100_000_000, 'export_part_bytes': 1_950_000_000}}
+              'limits': {'max_file_bytes': 4 * 1024**3, 'export_part_bytes': 1_950_000_000}}
     path.write_text(json.dumps(values))
     with pytest.raises(ValueError, match='облачного'):
         Config.load(path)
     values.update(telegram_api_base='http://127.0.0.1:8083', telegram_file_root=str(tmp_path))
     path.write_text(json.dumps(values))
     assert Config.load(path).limits.export_part_bytes == 1_950_000_000
+
+
+def test_large_video_export_reassembles_across_telegram_parts(tmp_path):
+    import hashlib
+    import zipfile
+
+    from voice_memory_bot.zip_parts import write_parts
+
+    original = tmp_path / "film.mp4"
+    data = bytes(range(256)) * 300
+    original.write_bytes(data)
+    record = {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+    parts = write_parts([("film.mp4", original, record)], tmp_path, {"content": "raw"}, [], 3, 40000)
+    restored = bytearray()
+    for path in parts:
+        assert path.stat().st_size <= 40000
+        with zipfile.ZipFile(path) as archive:
+            for name in sorted(archive.namelist()):
+                if name.startswith("film.mp4.part"):
+                    restored.extend(archive.read(name))
+    assert restored == data

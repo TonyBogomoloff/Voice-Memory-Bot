@@ -77,7 +77,12 @@ class Config:
         if not isinstance(name_model, str) or len(name_model) > 100 or any(
                 not (c.isalnum() or c in "-._") for c in name_model):
             raise ValueError("folder_name_model: нужен идентификатор модели")
-        limits = Limits(**raw.get("limits", {}))
+        options = dict(raw.get("limits", {}))
+        for key in ("max_file_bytes", "max_user_storage_bytes", "export_part_bytes"):
+            override = os.getenv("VOICE_MEMORY_" + key.upper())
+            if override is not None:
+                options[key] = int(override)
+        limits = Limits(**options)
         if any(type(v) is not int or v <= 0 for v in vars(limits).values()):
             raise ValueError("Все limits должны быть положительными целыми числами")
         api_base = os.environ.get("VOICE_MEMORY_TELEGRAM_API_BASE", raw.get("telegram_api_base", "https://api.telegram.org")).rstrip("/")
@@ -91,8 +96,8 @@ class Config:
         if local_api and (not file_root or not Path(file_root).is_absolute()):
             raise ValueError("telegram_file_root: нужен абсолютный каталог локального Bot API")
         if local_api:
-            if limits.max_file_bytes > 1_900_000_000 or not 21_000_000 <= limits.export_part_bytes <= 1_950_000_000:
-                raise ValueError("Локальный Bot API: файл до 1900 MB, часть экспорта 21–1950 MB")
+            if limits.max_file_bytes > 4 * 1024**3 or not 21_000_000 <= limits.export_part_bytes <= 1_950_000_000:
+                raise ValueError("Локальный Bot API: файл до 4 ГБ, часть экспорта 21–1950 MB")
         elif limits.max_file_bytes > 20_000_000 or not 21_000_000 <= limits.export_part_bytes <= 45_000_000:
             raise ValueError("Для облачного Bot API: файл до 20 MB, часть экспорта 21–45 MB")
         obsidian_url = os.environ.get("VOICE_MEMORY_OBSIDIAN_URL", raw.get("obsidian_url", "")).rstrip("/")

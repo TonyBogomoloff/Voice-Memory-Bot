@@ -114,6 +114,8 @@ class Telegram:
             return None
 
     async def _post(self, method, **kwargs):
+        if self.local and method == "getFile":
+            kwargs["timeout"] = httpx.Timeout(3600, connect=10)
         # Enforce silence at the HTTP boundary for uploads, cached sends and retries.
         if method in _SILENT_METHODS:
             field = "json" if "json" in kwargs else "data"

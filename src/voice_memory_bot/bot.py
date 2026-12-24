@@ -376,7 +376,9 @@ class Bot(TrashMixin, ObsidianMenuMixin, ReplyMoveMixin, BottomMenuMixin, Folder
                 extension = ("jpg" if kind == "photo" else "mp4" if kind in {"video_note", "video"} else "ogg" if kind == "voice"
                              else Path(media.get("file_name", "")).suffix.lower().lstrip("."))
                 audio_extensions = {"ogg", "mp3", "mp4", "mpeg", "mpga", "m4a", "flac", "wav", "webm"}
-                if kind == "document" and extension not in audio_extensions:
+                if kind == "document" and (extension not in audio_extensions or
+                       (media.get("mime_type") or "").startswith("video/") or
+                       (extension == "mp4" and not media.get("mime_type"))):
                     kind = "file"
                     extension = extension if extension.isascii() and extension.isalnum() and len(extension) <= 12 else "bin"
                 if kind not in {"photo", "file"} and extension not in audio_extensions:
@@ -384,7 +386,7 @@ class Bot(TrashMixin, ObsidianMenuMixin, ReplyMoveMixin, BottomMenuMixin, Folder
                 size, duration = media.get("file_size", 0), media.get("duration", 0)
                 if size <= 0 or size > self.config.limits.max_file_bytes:
                     raise ValueError(f"Пришли файл размером до {self.config.limits.max_file_bytes // 1_000_000} MB")
-                if duration > self.config.limits.max_audio_seconds:
+                if kind not in {"video", "file"} and duration > self.config.limits.max_audio_seconds:
                     raise ValueError(f"Максимальная длительность — {self.config.limits.max_audio_seconds // 60} минут")
                 # Uploaded documents lack reliable duration; probe the saved file before transcription.
                 note, created = self.store.add_note(owner, folder, message, kind, media["file_id"],

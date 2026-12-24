@@ -1,7 +1,39 @@
 """Streaming ZIP parts with checksums and all-or-nothing output cleanup."""
 import hashlib
 import json
+import tempfile
 import zipfile
+from pathlib import Path
+
+
+def split_originals(items, output, capacity):
+    """Stage at most one segment on disk and verify the whole original before delivery."""
+    for name, data, record in items:
+        if isinstance(data, bytes) or record["bytes"] <= capacity or capacity <= 0:
+            yield name, data, record
+            continue
+        total = (record["bytes"] + capacity - 1) // capacity
+        checksum = hashlib.sha256()
+        with data.open("rb") as source, tempfile.TemporaryDirectory(dir=output) as temp:
+            path = Path(temp) / "segment"
+            for index in range(total):
+                size = min(capacity, record["bytes"] - index * capacity)
+                digest = hashlib.sha256()
+                remaining = size
+                with path.open("wb") as target:
+                    while remaining:
+                        chunk = source.read(min(remaining, 1024 * 1024))
+                        if not chunk:
+                            raise ValueError("archive_audio_checksum_mismatch")
+                        target.write(chunk)
+                        digest.update(chunk)
+                        checksum.update(chunk)
+                        remaining -= len(chunk)
+                yield f"{name}.part{index + 1:04d}", path, dict(
+                    record, bytes=size, sha256=digest.hexdigest(), original_sha256=record["sha256"],
+                    original_path=name, segment=index + 1, segments=total)
+            if source.read(1) or checksum.hexdigest() != record["sha256"]:
+                raise ValueError("archive_audio_checksum_mismatch")
 
 
 def write_parts(items, output, metadata, directories, part_digits, part_bytes):
@@ -31,7 +63,7 @@ def write_parts(items, output, metadata, directories, part_digits, part_bytes):
             handle.close()
             handle = None
     try:
-        for name, data, record in items:
+        for name, data, record in split_originals(items, output, part_bytes - base_size - 16384):
             record["path"] = name
             if isinstance(data, bytes):
                 record.update(bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
